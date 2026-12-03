@@ -2,7 +2,7 @@ import pandas as pd
 import pytest
 
 from datalens.data_quality.categorical_checks import (
-    get_categorical_column_profile, suggest_categorical_columns, apply_categorical_selection
+    get_categorical_column_profile, suggest_categorical_columns, apply_categorical_selection, group_similar_values, 
     )
 from datalens.data_quality.models import CategoricalColumnProfile
 
@@ -479,3 +479,74 @@ def test_returns_new_profile_dictionaries():
 
     assert result is not profiles
     assert result[0] is not profiles[0]
+
+def test_group_similar_values_returns_empty_list():
+    assert group_similar_values([]) == []
+
+
+def test_group_similar_values_creates_separate_groups():
+    similar_pairs = [
+        {"value_a": "Mexico", "value_b": "Mexcio", "similarity": 0.83},
+        {"value_a": "Canada", "value_b": "Canad", "similarity": 0.83}
+    ]
+
+    result = group_similar_values(similar_pairs)
+
+    assert len(result) == 2
+
+    assert result[0]["values"] == ["Mexico", "Mexcio"]
+    assert result[1]["values"] == ["Canada", "Canad"]
+
+
+def test_group_similar_values_connects_transitive_relationships():
+    similar_pairs = [
+        {"value_a": "Mexico", "value_b": "Mexcio", "similarity": 0.83},
+        {"value_a": "Mexcio", "value_b": "México", "similarity": 0.85}
+    ]
+
+    result = group_similar_values(similar_pairs)
+
+    assert len(result) == 1
+    assert set(result[0]["values"]) == {"Mexico", "Mexcio", "México"}
+
+
+def test_group_similar_values_preserves_original_pairs_and_scores():
+    similar_pairs = [
+        {"value_a": "Mexico", "value_b": "Mexcio", "similarity": 0.83},
+        {"value_a": "Mexico", "value_b": "Mexiko", "similarity": 0.91},
+        {"value_a": "Canada", "value_b": "Canad", "similarity": 0.87}
+    ]
+
+    result = group_similar_values(similar_pairs)
+
+    mexico_group = result[0]
+
+    assert mexico_group["pairs"] == similar_pairs[:2]
+    assert mexico_group["pairs"][0]["similarity"] == 0.83
+    assert mexico_group["pairs"][1]["similarity"] == 0.91
+
+
+def test_group_similar_values_does_not_modify_input():
+    similar_pairs = [
+        {"value_a": "Mexico", "value_b": "Mexcio", "similarity": 0.83}
+    ]
+
+    original_pairs = [pair.copy() for pair in similar_pairs]
+
+    group_similar_values(similar_pairs)
+
+    assert similar_pairs == original_pairs
+
+
+def test_group_similar_values_preserves_all_pairs_in_chain():
+    similar_pairs = [
+        {"value_a": "A", "value_b": "B", "similarity": 0.90},
+        {"value_a": "B", "value_b": "C", "similarity": 0.85},
+        {"value_a": "C", "value_b": "D", "similarity": 0.88}
+    ]
+
+    result = group_similar_values(similar_pairs)
+
+    assert len(result) == 1
+    assert set(result[0]["values"]) == {"A", "B", "C", "D"}
+    assert len(result[0]["pairs"]) == 3

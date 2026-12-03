@@ -1,5 +1,6 @@
 from datalens.data_quality.models import CategoricalColumnProfile
 from pandas.api.types import is_object_dtype, is_string_dtype
+from rapidfuzz.distance import Levenshtein
 import pandas as pd 
 
 
@@ -109,3 +110,86 @@ def apply_categorical_selection(profiles: list[CategoricalColumnProfile], select
         updated.append(updated_profile)
 
     return updated
+
+def get_string_similarity(value_a: str, value_b: str) -> float:
+    value_a = value_a.casefold()
+    value_b = value_b.casefold()
+
+    return Levenshtein.normalized_similarity(value_a, value_b)
+
+def find_similar_values(values: list[str], similarity_threshold: float = 0.80) -> list[dict]:
+    if not isinstance(values, list):
+        raise ValueError("Values must be a list")
+    if not all(isinstance(value, str) for value in values):
+        raise ValueError("Every item in the list must be a string")
+    if isinstance(similarity_threshold, bool) or not isinstance(similarity_threshold, (int, float)):
+        raise ValueError("Similarity threshold must be a number between 0 and 1")
+    if not (0 < similarity_threshold <= 1):
+        raise ValueError("Similarity threshold must be greater than 0 and less than or equal to 1")
+
+    unique_values = list(dict.fromkeys(values))
+    similar_values = []
+
+    for index, value_a in enumerate(unique_values):
+        for value_b in unique_values[index + 1:]:
+            similarity = get_string_similarity(value_a, value_b)
+            if similarity >= similarity_threshold:
+                similar_values.append({
+                    "value_a": value_a,
+                    "value_b": value_b,
+                    "similarity": similarity
+                    })
+
+    return similar_values
+
+def group_similar_values(similar_pairs: list[dict]) -> list[dict]:
+    graph = {}
+
+    for pair in similar_pairs:
+        value_a = pair["value_a"]
+        value_b = pair["value_b"]
+
+        graph.setdefault(value_a,[]).append(value_b)
+        graph.setdefault(value_b,[]).append(value_a)
+
+    visited = set()
+    groups = []
+
+    for node in graph:
+        if node in visited:
+            continue
+
+        group = []
+        stack = [node]
+
+        while stack:
+            current = stack.pop()
+            if current in visited:
+                continue
+
+            visited.add(current)
+            group.append(current)
+
+            for neighbor in graph[current]:
+                if neighbor not in visited:
+                    stack.append(neighbor)
+        groups.append(group)
+
+    results = []
+
+    for group in groups:
+        group_values = set(group)
+
+        group_pairs = [
+            pair for pair in similar_pairs
+            if pair["value_a"] in group_values
+            and pair["value_b"] in group_values
+        ]
+
+        results.append({
+            "values": group,
+            "pairs": group_pairs
+        })
+
+    return results
+
