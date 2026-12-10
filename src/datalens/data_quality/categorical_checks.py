@@ -1,7 +1,17 @@
-from datalens.data_quality.models import CategoricalColumnProfile
+from datalens.data_quality.models import CategoricalColumnProfile, DetectionRule, DetectionResult, AffectedValue
 from pandas.api.types import is_object_dtype, is_string_dtype
 from rapidfuzz.distance import Levenshtein
+from collections import Counter
 import pandas as pd 
+
+CATEGORY_SIMILARITY_RULE: DetectionRule = {
+    "rule_id": "CATEGORY-SIMILARITY-001",
+    "category": "categorical",
+    "issue_type": "similar_spelling",
+    "detection_type": "heuristic",
+    "description": "Categorical values with similar spelling variations detected.",
+    "recommendation": "Normalize similar values."
+    }
 
 
 def _is_text_column(column: pd.Series) -> bool:
@@ -111,7 +121,7 @@ def apply_categorical_selection(profiles: list[CategoricalColumnProfile], select
 
     return updated
 
-def get_string_similarity(value_a: str, value_b: str) -> float:
+def _get_string_similarity(value_a: str, value_b: str) -> float:
     value_a = value_a.casefold()
     value_b = value_b.casefold()
 
@@ -132,7 +142,7 @@ def find_similar_values(values: list[str], similarity_threshold: float = 0.80) -
 
     for index, value_a in enumerate(unique_values):
         for value_b in unique_values[index + 1:]:
-            similarity = get_string_similarity(value_a, value_b)
+            similarity = _get_string_similarity(value_a, value_b)
             if similarity >= similarity_threshold:
                 similar_values.append({
                     "value_a": value_a,
@@ -192,4 +202,58 @@ def group_similar_values(similar_pairs: list[dict]) -> list[dict]:
         })
 
     return results
+
+def build_similarity_findings(dataframe: pd.DataFrame, column_profiles: list[CategoricalColumnProfile]) -> list[DetectionResult]:
+
+    findings = []
+
+    for column_profile in column_profiles:
+        if not column_profile["is_categorical"]:
+            continue
+
+        series = dataframe.iloc[:, column_profile["column_position"]]
+
+        column_values = [
+            value for value in series.dropna().tolist()
+            if isinstance(value, str)
+        ]
+
+        similar_pairs = find_similar_values(values=column_values)
+        similarity_groups = group_similar_values(similar_pairs)
+
+        value_counts = Counter(column_values)
+
+        for similarity_group in similarity_groups:
+            group_values = similarity_group["values"]
+
+            affected_values: list[AffectedValue] = [
+                {
+                    "value": value,
+                    "count": value_counts[value]
+                }
+                for value in group_values
+            ]
+
+            affected_count = sum(
+                item["count"] for item in affected_values
+            )
+
+            finding = DetectionResult(
+                rule_id=CATEGORY_SIMILARITY_RULE["rule_id"],
+                category=CATEGORY_SIMILARITY_RULE["category"],
+                issue_type=CATEGORY_SIMILARITY_RULE["issue_type"],
+                column=column_profile["column"],
+                column_position=column_profile["column_position"],
+                detection_type=CATEGORY_SIMILARITY_RULE["detection_type"],
+                description=CATEGORY_SIMILARITY_RULE["description"],
+                recommendation=CATEGORY_SIMILARITY_RULE["recommendation"],
+                affected_count=affected_count,
+                affected_unit="cells",
+                distinct_value_count=len(group_values),
+                affected_values=affected_values
+            )
+
+            findings.append(finding)
+
+    return findings
 
