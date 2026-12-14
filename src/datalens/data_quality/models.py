@@ -50,3 +50,8 @@ class CategoricalColumnProfile(TypedDict):
     automatic_suggestion: bool
     user_selected: bool
     is_categorical: bool
+
+class NumericalColumnProfile(TypedDict):
+    column: Any
+    column_position: int
+    data_type: str 
